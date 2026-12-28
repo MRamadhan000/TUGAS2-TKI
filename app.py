@@ -173,7 +173,7 @@ input:focus-visible, button:focus-visible, a:focus-visible {
 st.markdown(
     '<h1 class="app-title">Mesin Pencari Teknologi</h1>'
     '<p class="app-subtitle">Temukan dokumen berdasarkan kata kunci. '
-    "Pilih peringkat TF-IDF dengan Cosine Similarity atau Okapi BM25.</p>",
+    "Bandingkan Semantic Search berbasis Transformer, metode klasik, dan Hybrid RRF.</p>",
     unsafe_allow_html=True,
 )
 
@@ -183,12 +183,12 @@ st.markdown(
 if not os.path.exists(DATASET_PATH):
     st.error(
         f"File `{DATASET_PATH}` tidak ditemukan. "
-        "Jalankan script preprocessing dan indexing dari terminal, lalu muat ulang halaman."
+        "Jalankan script preprocessing dari terminal, lalu muat ulang halaman."
     )
     st.stop()
 
 
-@st.cache_resource(show_spinner="Memuat indeks pencarian...")
+@st.cache_resource(show_spinner="Memuat model dan indeks pencarian...")
 def load_search_engine():
     return SearchEngine(DATASET_PATH)
 
@@ -209,11 +209,16 @@ with st.form("search_form", border=False):
     with col_method:
         method = st.radio(
             "Algoritma peringkat",
-            ["TF-IDF + Cosine", "BM25"],
+            [
+                "Semantic Search",
+                "BM25",
+                "TF-IDF + Cosine",
+                "Hybrid (BM25 + Semantic)",
+            ],
             horizontal=True,
         )
     with col_topk:
-        top_k = st.slider("Jumlah hasil", min_value=1, max_value=20, value=10)
+        top_k = st.slider("Jumlah hasil", min_value=5, max_value=20, value=5)
 
     search_clicked = st.form_submit_button(
         "Cari", type="primary", use_container_width=True
@@ -234,7 +239,13 @@ else:
     clean_q, results = engine.search(query, method=method, top_k=top_k)
     elapsed = time.perf_counter() - start
 
-    score_label = "Cosine" if "TF-IDF" in method else "BM25"
+    score_labels = {
+        "Semantic Search": "Cosine (Transformer)",
+        "BM25": "BM25",
+        "TF-IDF + Cosine": "Cosine",
+        "Hybrid (BM25 + Semantic)": "RRF",
+    }
+    score_label = score_labels[method]
 
     if not results:
         st.markdown(
@@ -264,6 +275,13 @@ else:
             if len(snippet) > SNIPPET_MAX_CHARS:
                 snippet = snippet[:SNIPPET_MAX_CHARS].rsplit(" ", 1)[0] + "..."
             width = max(0.0, min(100.0, res["score"] / max_score * 100))
+            rank_details = ""
+            if method == "Hybrid (BM25 + Semantic)":
+                rank_details = (
+                    f'<span class="muted">Rank BM25: {res["bm25_rank"] or "-"}</span>'
+                    f'<span class="muted">Rank Semantic: '
+                    f'{res["semantic_rank"] or "-"}</span>'
+                )
 
             cards.append(
                 '<div class="result">'
@@ -276,6 +294,7 @@ else:
                 f'<span class="score-value">{res["score"]:.4f}</span>'
                 f'<span class="muted">Skor {score_label}</span>'
                 f'<span class="muted">Dokumen {escape(str(res["doc_id"]))}</span>'
+                f'{rank_details}'
                 "</div>"
                 "</div>"
             )

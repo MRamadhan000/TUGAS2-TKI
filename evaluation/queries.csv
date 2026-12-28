@@ -1,3 +1,11 @@
 query_id,query_text,relevant_doc_ids
-Q1,kecerdasan buatan,"D1,D2"
-Q2,keamanan siber,"D3,D4"
+Q1,sejarah kecerdasan buatan,D2|D39
+Q2,kecerdasan buatan generatif,D3|D49
+Q3,keamanan siber,D202|D266|D267|D268|D269|D270|D271|D272|D273|D274|D275|D276|D277|D279|D282|D283|D286|D288|D289|D290|D291|D292|D293|D294|D306
+Q4,komputasi awan,D111|D302|D303|D306|D307|D308|D309|D314|D315|D320
+Q5,pembelajaran mesin,D38|D81|D83|D85|D86|D90|D91|D96|D97|D99|D100|D105|D107|D110|D112|D115|D116|D137|D138|D145
+Q6,robotika,D157|D158|D159|D162|D163|D164|D167|D170|D173|D178|D180|D181|D185|D187|D191
+Q7,komputer kuantum,D100|D225
+Q8,internet untuk segala,D242
+Q9,jaringan saraf tiruan,D137|D138|D145
+Q10,regulasi kecerdasan buatan,D17|D20|D37|D43
