@@ -2,7 +2,7 @@
 # Poin 3: Perbandingan dengan Metode Klasik (BM25 vs Semantic Search)
 # Poin 4: Evaluasi Precision@K, Recall@K, MRR, MAP@K
 #
-# Jalankan: python -m evaluation.evaluate2 --top-k 5
+# Jalankan: python -m evaluation.evaluate-semantic-classic.py --top-k 5
 
 import argparse
 import sys
