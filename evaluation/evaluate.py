@@ -1,370 +1,821 @@
+# evaluate.py
+# Perbandingan BM25, Semantic Search, dan Hybrid Search
+# Metrik: Precision@K, Recall@K, MRR, dan MAP@K
+
 import argparse
-import io
-import os
 import sys
 import time
-from contextlib import contextmanager, redirect_stdout
 from pathlib import Path
 
-# Harus diatur sebelum transformers/TensorFlow di-import
-os.environ.setdefault("USE_TF", "0")  # hanya pakai PyTorch, startup lebih cepat
-os.environ.setdefault("TF_ENABLE_ONEDNN_OPTS", "0")
-os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
-
 import pandas as pd
-from rich import box
 from rich.console import Console
-from rich.markup import escape
-from rich.progress import Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
 from rich.table import Table
 
+# record=True: semua console.print direkam agar bisa disimpan ke .txt
+console = Console(record=True)
+
+# ============================================================
+# 1. PATH DAN KONFIGURASI
+# ============================================================
+
 ROOT = Path(__file__).resolve().parents[1]
-CLASSIC = "BM25"
-SEMANTIC = "Semantic Search"
-console = Console(file=sys.stdout)
+SRC_DIR = ROOT / "src"
+
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
 
 
-@contextmanager
-def spinner(text):
-    """Animasi spinner + penghitung waktu selama sebuah proses berjalan."""
-    start = time.time()
-    with Progress(SpinnerColumn("dots", style="cyan"),
-                  TextColumn("{task.description}"), TimeElapsedColumn(),
-                  console=console, transient=True, redirect_stdout=False) as progress:
-        progress.add_task(text, total=None)
-        yield
-    console.print(f"[green]✔[/green] {text} [dim]({time.time() - start:.1f} detik)[/dim]")
+# ============================================================
+# 2. IMPORT MODUL RETRIEVAL
+# ============================================================
+
+def load_modules():
+    """
+    Mengimpor modul BM25, Semantic Search, Hybrid Search,
+    dan fungsi preprocessing.
+
+    Sesuaikan bagian import jika nama file atau lokasi modul
+    di proyekmu berbeda.
+    """
+
+    try:
+        from bm25 import BM25Retrieval
+        from semantic_retrieval import SemanticRetrieval
+        from hybrid_search import HybridSearch
+
+        # Sesuaikan lokasi import preprocess_text dengan proyekmu.
+        try:
+            from preprocessing import preprocess_text
+        except ImportError:
+            from preprocess import preprocess_text
+
+        return (
+            BM25Retrieval,
+            SemanticRetrieval,
+            HybridSearch,
+            preprocess_text,
+        )
+
+    except ImportError as error:
+        console.print(
+            f"[bold red]Gagal mengimpor modul:[/bold red] {error}"
+        )
+        console.print(
+            "Periksa nama file dan lokasi modul di folder src."
+        )
+        raise
 
 
-def quiet(function, *args, **kwargs):
-    """Menjalankan fungsi tanpa output terminal bawaannya (error tetap muncul)."""
-    with redirect_stdout(io.StringIO()):
-        return function(*args, **kwargs)
-
-
-def make_table(title, *columns):
-    table = Table(title=title, box=box.ROUNDED, header_style="bold cyan",
-                  title_style="bold", title_justify="left")
-    for name, justify in columns:
-        table.add_column(name, justify=justify, overflow="fold")
-    return table
-
-
-def section(title):
-    console.print()
-    console.rule(f"[bold yellow]{title}", align="left")
-
+# ============================================================
+# 3. MEMBACA RELEVANCE JUDGMENTS
+# ============================================================
 
 def parse_relevant_doc_ids(value):
+    """
+    Mengubah daftar ID dokumen relevan menjadi set.
+
+    Format yang didukung:
+    D001|D002|D003
+    D001,D002,D003
+    """
+
     if pd.isna(value):
         return set()
+
+    value = str(value).strip()
+
+    if not value:
+        return set()
+
+    if "|" in value:
+        parts = value.split("|")
+    else:
+        parts = value.split(",")
+
     return {
-        doc_id.strip()
-        for doc_id in str(value).replace(",", "|").split("|")
-        if doc_id.strip()
+        item.strip()
+        for item in parts
+        if item.strip()
     }
 
 
-def calculate_metrics(ranked_doc_ids, relevant_doc_ids, top_k):
-    ranked = ranked_doc_ids[:top_k]
-    relevant = set(relevant_doc_ids)
-    hits = [rank for rank, doc_id in enumerate(ranked, start=1) if doc_id in relevant]
+# ============================================================
+# 4. MENGHITUNG METRIK EVALUASI
+# ============================================================
 
+def calculate_metrics(ranked_doc_ids, relevant_doc_ids, top_k):
+    """
+    Menghitung:
+    - Precision@K
+    - Recall@K
+    - MRR
+    - MAP@K
+
+    AP@K menggunakan denominator min(jumlah dokumen relevan, K).
+    """
+
+    relevant = set(relevant_doc_ids)
+    ranked = ranked_doc_ids[:top_k]
+
+    if top_k <= 0:
+        raise ValueError("top_k harus lebih besar dari 0.")
+
+    if not relevant:
+        return {
+            f"precision@{top_k}": 0.0,
+            f"recall@{top_k}": 0.0,
+            "mrr": 0.0,
+            f"map@{top_k}": 0.0,
+        }
+
+    # Posisi dokumen relevan pada hasil ranking.
+    hits = [
+        rank
+        for rank, doc_id in enumerate(ranked, start=1)
+        if doc_id in relevant
+    ]
+
+    # Precision@K
     precision = len(hits) / top_k
-    recall = len(hits) / len(relevant) if relevant else 0.0
+
+    # Recall@K
+    recall = len(hits) / len(relevant)
+
+    # Mean Reciprocal Rank untuk satu query.
     reciprocal_rank = 1 / hits[0] if hits else 0.0
-    average_precision = (
-        sum(position / rank for position, rank in enumerate(hits, start=1))
-        / len(relevant)
-        if relevant
+
+    # Average Precision@K.
+    denominator = min(len(relevant), top_k)
+
+    ap = (
+        sum(
+            position / rank
+            for position, rank in enumerate(hits, start=1)
+        ) / denominator
+        if denominator > 0
         else 0.0
     )
+
     return {
         f"precision@{top_k}": precision,
         f"recall@{top_k}": recall,
         "mrr": reciprocal_rank,
-        f"map@{top_k}": average_precision,
+        f"map@{top_k}": ap,
     }
 
 
-def load_modules():
-    """Import modul berat di sini supaya spinner sudah tampil saat memuatnya."""
-    global BM25Retrieval, HybridSearch, SemanticRetrieval, preprocess_text
-    with spinner("Memuat library (PyTorch, Transformers)"):
-        from src.bm25 import BM25Retrieval
-        from src.hybrid_search import HybridSearch
-        from src.preprocessing import preprocess_text
-        from src.semantic_retrieval import SemanticRetrieval
+# ============================================================
+# 5. NORMALISASI HASIL SEARCH
+# ============================================================
+
+def extract_doc_ids(results):
+    """
+    Mengambil doc_id dari hasil pencarian.
+
+    Mendukung hasil berupa:
+    - list of dictionary
+    - dictionary yang memiliki key 'results'
+    """
+
+    if results is None:
+        return []
+
+    if isinstance(results, dict):
+        results = results.get("results", [])
+
+    doc_ids = []
+
+    for result in results:
+        if isinstance(result, dict):
+            doc_id = result.get("doc_id")
+
+            if doc_id is not None:
+                doc_ids.append(str(doc_id))
+
+    return doc_ids
 
 
-def evaluate(dataset_path, queries_path, top_k, rrf_k=60):
-    if top_k < 1:
-        raise ValueError("top_k harus minimal 1.")
+# ============================================================
+# 6. MEMBACA DATASET
+# ============================================================
 
-    dataset = pd.read_csv(dataset_path)
-    queries = pd.read_csv(queries_path)
-    required_query_columns = {"query_id", "query_text", "relevant_doc_ids"}
-    missing_columns = required_query_columns.difference(queries.columns)
-    if missing_columns:
+def load_dataset(dataset_path):
+    dataset_path = Path(dataset_path)
+
+    if not dataset_path.exists():
+        raise FileNotFoundError(
+            f"Dataset tidak ditemukan: {dataset_path}"
+        )
+
+    df = pd.read_csv(dataset_path)
+
+    required_columns = {
+        "doc_id",
+        "title",
+        "content",
+    }
+
+    missing = required_columns - set(df.columns)
+
+    if missing:
         raise ValueError(
-            f"Kolom evaluasi tidak ditemukan: {', '.join(sorted(missing_columns))}"
-        )
-    if queries.empty:
-        raise ValueError("File evaluasi tidak memiliki query.")
-
-    document_ids = set(dataset["doc_id"].astype(str))
-    judgments = {}
-    for row in queries.itertuples(index=False):
-        query_id = str(row.query_id)
-        query_text = str(row.query_text).strip()
-        relevant_doc_ids = parse_relevant_doc_ids(row.relevant_doc_ids)
-        if not query_text or not relevant_doc_ids:
-            raise ValueError(
-                f"Query {query_id} tidak memiliki teks atau label relevansi."
-            )
-        unknown_ids = relevant_doc_ids.difference(document_ids)
-        if unknown_ids:
-            raise ValueError(
-                f"Query {query_id} berisi doc_id yang tidak ada: "
-                f"{', '.join(sorted(unknown_ids))}"
-            )
-        judgments[query_id] = (query_text, relevant_doc_ids)
-
-    with spinner("Menyiapkan BM25"):
-        bm25 = quiet(BM25Retrieval, dataset_path)
-    with spinner("Menyiapkan Semantic Search (muat model + encoding dokumen)"):
-        semantic = quiet(SemanticRetrieval, dataset_path)
-    with spinner("Menyiapkan Hybrid RRF"):
-        hybrid = quiet(
-            HybridSearch,
-            dataset_path,
-            bm25_retrieval=bm25,
-            semantic_retrieval=semantic,
-            rrf_k=rrf_k,
+            f"Kolom dataset tidak ditemukan: {missing}"
         )
 
-    method_metrics = {}
-    per_query_rows = []
-    for query_id, (query_text, relevant_doc_ids) in judgments.items():
-        with spinner(f"Mencari query {escape(query_id)}"):
-            clean_query = preprocess_text(query_text)
-            result_sets = {
-                CLASSIC: quiet(bm25.search, clean_query.split(), top_k=top_k),
-                SEMANTIC: quiet(semantic.search, query_text, top_k=top_k),
-                "Hybrid RRF": quiet(hybrid.search, query_text, top_k=top_k)["hybrid"],
+    df["doc_id"] = df["doc_id"].astype(str)
+
+    return df
+
+
+def load_queries(queries_path, dataset):
+    queries_path = Path(queries_path)
+
+    if not queries_path.exists():
+        raise FileNotFoundError(
+            f"File query tidak ditemukan: {queries_path}"
+        )
+
+    queries = pd.read_csv(queries_path)
+
+    required_columns = {
+        "query_id",
+        "query_text",
+        "relevant_doc_ids",
+    }
+
+    missing = required_columns - set(queries.columns)
+
+    if missing:
+        raise ValueError(
+            f"Kolom query tidak ditemukan: {missing}"
+        )
+
+    dataset_ids = set(dataset["doc_id"])
+
+    queries["relevant_doc_ids"] = queries[
+        "relevant_doc_ids"
+    ].apply(parse_relevant_doc_ids)
+
+    for index, row in queries.iterrows():
+
+        relevant_ids = row["relevant_doc_ids"]
+
+        if not relevant_ids:
+            raise ValueError(
+                f"Query {row['query_id']} belum memiliki "
+                "dokumen relevan."
+            )
+
+        invalid_ids = relevant_ids - dataset_ids
+
+        if invalid_ids:
+            raise ValueError(
+                f"ID dokumen berikut tidak ada di dataset "
+                f"untuk query {row['query_id']}: {invalid_ids}"
+            )
+
+    return queries
+
+
+# ============================================================
+# 7. MEMBANGUN SISTEM RETRIEVAL
+# ============================================================
+
+def build_retrieval_systems(
+    dataset_path,
+    BM25Retrieval,
+    SemanticRetrieval,
+    HybridSearch,
+    rrf_k,
+):
+    console.print("\n[bold cyan]Membangun sistem retrieval...[/bold cyan]")
+
+    start_time = time.time()
+
+    bm25 = BM25Retrieval(str(dataset_path))
+    semantic = SemanticRetrieval(str(dataset_path))
+
+    hybrid = HybridSearch(
+        dataset_path=str(dataset_path),
+        bm25_retrieval=bm25,
+        semantic_retrieval=semantic,
+        rrf_k=rrf_k,
+    )
+
+    elapsed = time.time() - start_time
+
+    console.print(
+        f"[green]Sistem retrieval berhasil dibangun "
+        f"({elapsed:.2f} detik).[/green]"
+    )
+
+    return bm25, semantic, hybrid
+
+
+# ============================================================
+# 8. MENJALANKAN EVALUASI
+# ============================================================
+
+def evaluate(
+    dataset_path,
+    queries_path,
+    top_k=5,
+    rrf_k=60,
+):
+    dataset = load_dataset(dataset_path)
+
+    queries = load_queries(
+        queries_path,
+        dataset,
+    )
+
+    (
+        BM25Retrieval,
+        SemanticRetrieval,
+        HybridSearch,
+        preprocess_text,
+    ) = load_modules()
+
+    bm25, semantic, hybrid = build_retrieval_systems(
+        dataset_path,
+        BM25Retrieval,
+        SemanticRetrieval,
+        HybridSearch,
+        rrf_k,
+    )
+
+    all_results = []
+
+    console.print(
+        f"\n[bold cyan]Memulai evaluasi "
+        f"{len(queries)} query dengan Top-{top_k}...[/bold cyan]"
+    )
+
+    for _, row in queries.iterrows():
+
+        query_id = str(row["query_id"])
+        query_text = str(row["query_text"])
+        relevant_ids = row["relevant_doc_ids"]
+
+        console.print(
+            f"\n[bold yellow]Evaluasi {query_id}:[/bold yellow] "
+            f"{query_text}"
+        )
+
+        # ----------------------------------------------------
+        # BM25
+        # ----------------------------------------------------
+
+        clean_query = preprocess_text(query_text)
+
+        bm25_results = bm25.search(
+            clean_query.split(),
+            top_k=top_k,
+        )
+
+        bm25_ids = extract_doc_ids(bm25_results)
+
+        # ----------------------------------------------------
+        # Semantic Search
+        # ----------------------------------------------------
+
+        semantic_results = semantic.search(
+            query_text,
+            top_k=top_k,
+        )
+
+        semantic_ids = extract_doc_ids(semantic_results)
+
+        # ----------------------------------------------------
+        # Hybrid Search
+        # ----------------------------------------------------
+
+        hybrid_results = hybrid.search(
+            query_text,
+            top_k=top_k,
+        )
+
+        hybrid_ids = extract_doc_ids(
+            hybrid_results["hybrid"]
+        )
+
+        # ----------------------------------------------------
+        # Menghitung metrik setiap metode
+        # ----------------------------------------------------
+
+        methods = {
+            "BM25": bm25_ids,
+            "Semantic Search": semantic_ids,
+            "Hybrid Search": hybrid_ids,
+        }
+
+        for method_name, ranked_ids in methods.items():
+
+            metrics = calculate_metrics(
+                ranked_doc_ids=ranked_ids,
+                relevant_doc_ids=relevant_ids,
+                top_k=top_k,
+            )
+
+            result_row = {
+                "query_id": query_id,
+                "query_text": query_text,
+                "method": method_name,
+                "ranked_doc_ids": "|".join(ranked_ids),
+                **metrics,
             }
 
-        for method, results in result_sets.items():
-            ranked_doc_ids = [str(result["doc_id"]) for result in results][:top_k]
-            metrics = calculate_metrics(ranked_doc_ids, relevant_doc_ids, top_k)
-            method_metrics.setdefault(method, []).append(metrics)
-            per_query_rows.append(
-                {
-                    "query_id": query_id,
-                    "query_text": query_text,
-                    "method": method,
-                    "relevant_doc_ids": "|".join(sorted(relevant_doc_ids)),
-                    "ranked_doc_ids": "|".join(ranked_doc_ids),
-                    **metrics,
-                }
-            )
+            all_results.append(result_row)
 
-    metric_names = list(next(iter(next(iter(method_metrics.values())))).keys())
-    summary_rows = []
-    for method, rows in method_metrics.items():
-        summary_rows.append(
-            {
-                "method": method,
-                **{
-                    metric: sum(row[metric] for row in rows) / len(rows)
-                    for metric in metric_names
-                },
-            }
+    results_df = pd.DataFrame(all_results)
+
+    metric_columns = [
+        f"precision@{top_k}",
+        f"recall@{top_k}",
+        "mrr",
+        f"map@{top_k}",
+    ]
+
+    # Rata-rata metrik seluruh query untuk setiap metode.
+    summary_df = (
+        results_df
+        .groupby("method")[metric_columns]
+        .mean()
+        .reset_index()
+    )
+
+    return results_df, summary_df, dataset
+
+
+# ============================================================
+# 9. MENAMPILKAN TABEL EVALUASI
+# ============================================================
+
+def show_evaluation(summary_df, top_k):
+    console.print(
+        "\n[bold cyan]HASIL EVALUASI KESELURUHAN[/bold cyan]"
+    )
+
+    table = Table(
+        title=f"Perbandingan Metrik Retrieval (Top-{top_k})"
+    )
+
+    table.add_column("Metode", style="cyan")
+    table.add_column("Precision@K", justify="center")
+    table.add_column("Recall@K", justify="center")
+    table.add_column("MRR", justify="center")
+    table.add_column("MAP@K", justify="center")
+
+    for _, row in summary_df.iterrows():
+
+        table.add_row(
+            str(row["method"]),
+            f"{row[f'precision@{top_k}']:.4f}",
+            f"{row[f'recall@{top_k}']:.4f}",
+            f"{row['mrr']:.4f}",
+            f"{row[f'map@{top_k}']:.4f}",
         )
 
-    return pd.DataFrame(summary_rows), pd.DataFrame(per_query_rows)
+    console.print(table)
 
 
-# ---------------- Tampilan poin 3 ----------------
+# ============================================================
+# 10. MEMBANDINGKAN RANKING DOKUMEN
+# ============================================================
 
-def load_documents(dataset_path):
-    """Peta doc_id -> (judul, teks). Preprocessing dilakukan nanti, seperlunya."""
-    dataset = pd.read_csv(dataset_path).fillna("")
+def ranking_of(doc_ids):
+    if not doc_ids:
+        return "-"
+
+    return " > ".join(doc_ids)
+
+
+def get_document_information(dataset):
     documents = {}
-    for row in dataset.to_dict("records"):
-        title = str(row.get("title", ""))
-        text = f"{title} {row.get('content', '')}"
-        documents[str(row["doc_id"])] = (title, text)
+
+    for _, row in dataset.iterrows():
+
+        documents[str(row["doc_id"])] = {
+            "title": str(row["title"]),
+            "content": str(row["content"]),
+        }
+
     return documents
 
 
-def ranking_of(per_query, query_id, method):
-    row = per_query[(per_query.query_id == query_id) & (per_query.method == method)].iloc[0]
-    return row, [d for d in row.ranked_doc_ids.split("|") if d]
+def explain_difference(
+    bm25_ids,
+    semantic_ids,
+    documents,
+):
+    """
+    Penjelasan sederhana berdasarkan perbedaan ranking
+    dan kecocokan kata pada judul serta isi dokumen.
+    """
+
+    bm25_set = set(bm25_ids)
+    semantic_set = set(semantic_ids)
+
+    bm25_only = bm25_set - semantic_set
+    semantic_only = semantic_set - bm25_set
+
+    explanations = []
+
+    if bm25_only:
+        explanations.append(
+            "BM25 menghasilkan beberapa dokumen yang tidak "
+            "muncul pada hasil Semantic Search. Hal ini dapat "
+            "terjadi karena BM25 mempertimbangkan kecocokan "
+            "istilah atau kata secara leksikal."
+        )
+
+    if semantic_only:
+        explanations.append(
+            "Semantic Search menghasilkan beberapa dokumen "
+            "yang tidak muncul pada hasil BM25. Hal ini dapat "
+            "terjadi karena representasi embedding dapat "
+            "menangkap kemiripan makna atau konteks."
+        )
+
+    if not explanations:
+        explanations.append(
+            "Kedua metode menghasilkan kumpulan dokumen "
+            "yang sama pada Top-K. Perbedaan masih dapat "
+            "terjadi pada urutan ranking."
+        )
+
+    return explanations
 
 
-def explain(query_text, relevant, classic_ids, semantic_ids, documents):
-    """Penjelasan berdasarkan kecocokan kata antara query dan dokumen."""
-    terms = set(preprocess_text(query_text).split())
-    groups = [
-        (set(semantic_ids) - set(classic_ids), "Semantic Search",
-         "kemungkinan karena kemiripan makna (sinonim/parafrase)"),
-        (set(classic_ids) - set(semantic_ids), "BM25",
-         "kemungkinan karena bobot kata yang persis sama; embedding bisa kurang peka "
-         "pada istilah spesifik, atau kata itu berada di luar 128 token pertama"),
-    ]
-    notes = []
-    for only_ids, method, reason in groups:
-        for doc_id in sorted(only_ids & relevant):
-            # hanya dokumen yang dijelaskan yang di-preprocessing (bisa lambat)
-            words = set(preprocess_text(documents[doc_id][1]).split())
-            shared = sorted(terms & words)
-            overlap = f"{len(shared)}/{len(terms)} kata query cocok"
-            if shared:
-                overlap += f" ({', '.join(shared)})"
-            if method == "Semantic Search" and len(shared) == len(terms):
-                cause = ("kata query lengkap ada di dokumen, jadi BM25 kemungkinan kalah "
-                         "oleh dokumen lain dengan frekuensi/bobot kata lebih tinggi")
-            else:
-                cause = reason
-            notes.append(f"{doc_id} (relevan) hanya ditemukan {method}: "
-                         f"{overlap}; {cause}.")
-    if not notes:
-        if set(classic_ids) == set(semantic_ids):
-            notes.append("Dokumennya sama, hanya urutannya berbeda: BM25 menilai frekuensi "
-                         "dan kelangkaan kata, sedangkan Semantic Search menilai "
-                         "kedekatan makna.")
-        else:
-            notes.append("Perbedaan hanya pada dokumen tidak relevan atau urutan: cara "
-                         "penilaian kedua metode berbeda (kata vs makna).")
-    return notes
-
-
-def show_comparison(per_query, documents, top_k, examples):
-    section("3. PERBANDINGAN DENGAN METODE KLASIK (BM25 vs Semantic Search)")
-    console.print("Koleksi dokumen dan query yang digunakan sama untuk kedua metode.")
-
-    ap = f"map@{top_k}"
-    overview = make_table(
-        "Ringkasan per Query", ("Query", "left"), ("Teks Query", "left"),
-        ("Relevan ditemukan\nBM25", "right"), ("Relevan ditemukan\nSemantic", "right"),
-        ("AP BM25", "right"), ("AP Semantic", "right"), ("Lebih baik", "left"),
+def show_comparison(
+    results_df,
+    dataset,
+    top_k,
+    number_of_examples=2,
+):
+    console.print(
+        "\n[bold cyan]PERBANDINGAN HASIL PENCARIAN[/bold cyan]"
     )
-    differences = []
-    wins = {CLASSIC: 0, SEMANTIC: 0, "Seri": 0}
-    for query_id in per_query.query_id.unique():
-        c_row, c_ids = ranking_of(per_query, query_id, CLASSIC)
-        s_row, s_ids = ranking_of(per_query, query_id, SEMANTIC)
-        relevant = set(c_row.relevant_doc_ids.split("|"))
-        gap = s_row[ap] - c_row[ap]
-        winner = "Seri" if abs(gap) < 1e-9 else (SEMANTIC if gap > 0 else CLASSIC)
-        wins[winner] += 1
-        overview.add_row(
-            escape(query_id), escape(c_row.query_text),
-            f"{len(relevant & set(c_ids))}/{len(relevant)}",
-            f"{len(relevant & set(s_ids))}/{len(relevant)}",
-            f"{c_row[ap]:.4f}", f"{s_row[ap]:.4f}", winner,
-        )
-        if c_ids != s_ids:
-            score = (abs(gap), len(set(c_ids) ^ set(s_ids)))
-            differences.append((score, query_id, c_row.query_text, relevant, c_ids, s_ids))
-    console.print(overview)
 
-    differences.sort(key=lambda item: item[0], reverse=True)
-    if len(differences) < 2:
-        console.print("[red]Query dengan hasil berbeda kurang dari 2. "
-                      "Tambahkan query di queries.csv.[/red]")
+    documents = get_document_information(dataset)
 
-    def cell(ids, position, relevant):
-        if position >= len(ids):
-            return "-"
-        doc_id = ids[position]
-        mark = "[green]✔[/green]" if doc_id in relevant else "[red]✘[/red]"
-        title = documents.get(doc_id, ("", ""))[0]
-        return f"{mark} {escape(doc_id)} - {escape(title[:45])}"
+    query_ids = results_df["query_id"].unique()
 
-    for number, (_, query_id, text, relevant, c_ids, s_ids) in enumerate(
-            differences[:examples], start=1):
-        console.print()
-        table = make_table(
-            f"Contoh {number} — {escape(query_id)}: “{escape(text)}”",
-            ("Rank", "right"), ("BM25", "left"), ("Semantic Search", "left"),
-        )
-        for position in range(max(len(c_ids), len(s_ids))):
-            table.add_row(str(position + 1), cell(c_ids, position, relevant),
-                          cell(s_ids, position, relevant))
-        console.print(table)
-        console.print(f"Dokumen relevan: {escape(', '.join(sorted(relevant)))}")
-        console.print("[bold]Kemungkinan penyebab:[/bold]")
-        for note in explain(text, relevant, c_ids, s_ids, documents):
-            console.print(f"  • {escape(note)}")
-    return wins
+    example_count = min(
+        number_of_examples,
+        len(query_ids),
+    )
 
+    for query_id in query_ids[:example_count]:
 
-# ---------------- Tampilan poin 4 ----------------
-
-def show_evaluation(summary, wins, top_k):
-    section(f"4. EVALUASI HASIL PENCARIAN (K={top_k}, sama untuk semua metode)")
-    metrics = [f"precision@{top_k}", f"recall@{top_k}", "mrr", f"map@{top_k}"]
-    labels = [f"Precision@{top_k}", f"Recall@{top_k}", f"MRR@{top_k}", f"MAP@{top_k}"]
-
-    table = make_table("Nilai Rata-rata Seluruh Query", ("Metode", "left"),
-                       *[(label, "right") for label in labels])
-    best = summary[metrics].max()
-    for _, row in summary.iterrows():
-        values = [
-            f"[bold green]{row[m]:.4f}[/bold green]" if abs(row[m] - best[m]) < 1e-9
-            else f"{row[m]:.4f}"
-            for m in metrics
+        query_results = results_df[
+            results_df["query_id"] == query_id
         ]
-        table.add_row(row["method"], *values)
-    console.print(table)
-    console.print("[dim]Hijau = nilai tertinggi pada metrik tersebut.[/dim]")
 
-    console.print("\n[bold]Kesimpulan[/bold]")
-    for metric, label in zip(metrics, labels):
-        winners = summary.loc[(summary[metric] - best[metric]).abs() < 1e-9, "method"]
-        console.print(f"  • {label}: tertinggi {', '.join(winners)} ({best[metric]:.4f})")
+        if query_results.empty:
+            continue
 
-    total = sum(wins.values())
-    console.print(
-        f"  • Berdasarkan AP per query (BM25 vs Semantic): BM25 unggul {wins[CLASSIC]}, "
-        f"Semantic unggul {wins[SEMANTIC]}, seri {wins['Seri']} dari {total} query."
+        query_text = query_results.iloc[0]["query_text"]
+
+        console.print(
+            f"\n[bold yellow]Query {query_id}:[/bold yellow] "
+            f"{query_text}"
+        )
+
+        table = Table(
+            title=f"Perbandingan Ranking Top-{top_k}"
+        )
+
+        table.add_column("Metode", style="cyan")
+        table.add_column("Ranking Dokumen")
+
+        rankings = {}
+
+        for _, row in query_results.iterrows():
+
+            method = row["method"]
+
+            doc_ids = (
+                row["ranked_doc_ids"].split("|")
+                if row["ranked_doc_ids"]
+                else []
+            )
+
+            rankings[method] = doc_ids
+
+            table.add_row(
+                method,
+                ranking_of(doc_ids),
+            )
+
+        console.print(table)
+
+        bm25_ids = rankings.get("BM25", [])
+        semantic_ids = rankings.get("Semantic Search", [])
+        hybrid_ids = rankings.get("Hybrid Search", [])
+
+        explanations = explain_difference(
+            bm25_ids,
+            semantic_ids,
+            documents,
+        )
+
+        console.print("[bold]Analisis perbedaan:[/bold]")
+
+        for explanation in explanations:
+            console.print(f"- {explanation}")
+
+        # Tampilkan judul dokumen yang berbeda.
+        different_ids = (
+            set(bm25_ids) ^ set(semantic_ids)
+        )
+
+        if different_ids:
+
+            detail_table = Table(
+                title="Dokumen yang Berbeda pada BM25 dan Semantic"
+            )
+
+            detail_table.add_column("Doc ID")
+            detail_table.add_column("Judul")
+
+            for doc_id in sorted(different_ids):
+
+                info = documents.get(doc_id)
+
+                if info:
+                    detail_table.add_row(
+                        doc_id,
+                        info["title"],
+                    )
+
+            console.print(detail_table)
+
+        if hybrid_ids:
+            console.print(
+                "\n[bold]Catatan Hybrid Search:[/bold] "
+                "Hybrid Search menggabungkan ranking BM25 "
+                "dan Semantic Search menggunakan Reciprocal "
+                "Rank Fusion (RRF)."
+            )
+
+
+# ============================================================
+# 11. MENYIMPAN HASIL EVALUASI
+# ============================================================
+
+def save_results(
+    results_df,
+    summary_df,
+    output_dir,
+):
+    output_dir = Path(output_dir)
+    output_dir.mkdir(
+        parents=True,
+        exist_ok=True,
     )
-    console.print(
-        "  • Hasil ini hanya berlaku untuk dataset, query, dan label relevansi yang "
-        "digunakan; tidak berarti satu metode selalu lebih baik."
+
+    detail_path = output_dir / "per_query_results.csv"
+    summary_path = output_dir / "metrics.csv"
+
+    results_df.to_csv(
+        detail_path,
+        index=False,
     )
 
+    summary_df.to_csv(
+        summary_path,
+        index=False,
+    )
+
+    console.print(
+        "\n[green]Hasil evaluasi berhasil disimpan:[/green]"
+    )
+
+    console.print(f"- {detail_path}")
+    console.print(f"- {summary_path}")
+
+
+# ============================================================
+# 12. MAIN PROGRAM
+# ============================================================
 
 def main():
+
     parser = argparse.ArgumentParser(
-        description="Evaluasi BM25, Semantic Search, dan Hybrid RRF."
+        description=(
+            "Evaluasi BM25, Semantic Search, "
+            "dan Hybrid Search."
+        )
     )
-    parser.add_argument("--dataset", type=Path,
-                        default=ROOT / "data" / "dataset_preprocessed.csv")
-    parser.add_argument("--queries", type=Path,
-                        default=ROOT / "evaluation" / "queries.csv")
-    parser.add_argument("--top-k", type=int, default=5)
-    parser.add_argument("--rrf-k", type=int, default=60)
-    parser.add_argument("--examples", type=int, default=2,
-                        help="jumlah contoh query yang hasilnya berbeda")
+
+    parser.add_argument(
+        "--dataset",
+        type=str,
+        default=str(
+            ROOT / "data" / "dataset_preprocessed.csv"
+        ),
+        help="Path dataset dokumen.",
+    )
+
+    parser.add_argument(
+        "--queries",
+        type=str,
+        default=str(
+            ROOT / "evaluation" / "queries.csv"
+        ),
+        help="Path file query dan relevance judgments.",
+    )
+
+    parser.add_argument(
+        "--top-k",
+        type=int,
+        default=5,
+        help="Jumlah hasil pencarian yang dievaluasi.",
+    )
+
+    parser.add_argument(
+        "--rrf-k",
+        type=int,
+        default=60,
+        help="Konstanta RRF.",
+    )
+
+    parser.add_argument(
+        "--examples",
+        type=int,
+        default=2,
+        help="Jumlah query untuk contoh perbandingan.",
+    )
+
+    parser.add_argument(
+        "--output",
+        type=str,
+        default=str(ROOT / "evaluation" / "results"),
+        help="Folder penyimpanan hasil evaluasi.",
+    )
+
     args = parser.parse_args()
 
-    load_modules()
-    summary, per_query = evaluate(args.dataset, args.queries, args.top_k, args.rrf_k)
-    metrics_path = ROOT / "evaluation" / "metrics.csv"
-    per_query_path = ROOT / "evaluation" / "per_query_results.csv"
-    summary.to_csv(metrics_path, index=False)
-    per_query.to_csv(per_query_path, index=False)
+    if args.top_k <= 0:
+        parser.error("--top-k harus lebih besar dari 0.")
 
-    with spinner("Menyusun perbandingan hasil"):
-        documents = load_documents(args.dataset)
-    wins = show_comparison(per_query, documents, args.top_k, args.examples)
-    show_evaluation(summary, wins, args.top_k)
+    if args.examples < 0:
+        parser.error("--examples tidak boleh negatif.")
 
-    console.print(f"\nHasil per query : {escape(str(per_query_path))}")
-    console.print(f"Ringkasan metrik: {escape(str(metrics_path))}")
+    console.print(
+        "\n[bold green]INFORMATION RETRIEVAL EVALUATION[/bold green]"
+    )
+
+    console.print("Metode: BM25, Semantic Search, Hybrid Search")
+    console.print(f"Top-K: {args.top_k}")
+    console.print(f"RRF K: {args.rrf_k}")
+
+    start_time = time.time()
+
+    # Menjalankan evaluasi.
+    results_df, summary_df, dataset = evaluate(
+        dataset_path=args.dataset,
+        queries_path=args.queries,
+        top_k=args.top_k,
+        rrf_k=args.rrf_k,
+    )
+
+    # Menampilkan metrik keseluruhan.
+    show_evaluation(
+        summary_df,
+        args.top_k,
+    )
+
+    # Menampilkan contoh perbedaan hasil.
+    show_comparison(
+        results_df=results_df,
+        dataset=dataset,
+        top_k=args.top_k,
+        number_of_examples=args.examples,
+    )
+
+    # Menyimpan hasil.
+    save_results(
+        results_df=results_df,
+        summary_df=summary_df,
+        output_dir=args.output,
+    )
+
+    elapsed = time.time() - start_time
+
+    console.print(
+        f"\n[bold green]Evaluasi selesai "
+        f"dalam {elapsed:.2f} detik.[/bold green]"
+    )
+
+    # Simpan seluruh output terminal ke file txt.
+    log_path = Path(args.output) / "evaluation_output.txt"
+    console.print(f"[green]Output terminal disimpan ke:[/green] {log_path}")
+    console.save_text(str(log_path))
 
 
 if __name__ == "__main__":

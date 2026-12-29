@@ -1,0 +1,21 @@
+query_id,query_text,method,ranked_doc_ids,precision@5,recall@5,mrr,map@5
+Q1,sejarah kecerdasan buatan,BM25,D4|D39|D23|D46|D12,0.2,0.5,0.5,0.25
+Q1,sejarah kecerdasan buatan,Semantic Search,D2|D18|D4|D34|D15,0.2,0.5,1.0,0.5
+Q2,kecerdasan buatan generatif,BM25,D3|D52|D27|D6|D140,0.2,0.5,1.0,0.5
+Q2,kecerdasan buatan generatif,Semantic Search,D15|D5|D29|D18|D2,0.0,0.0,0.0,0.0
+Q3,keamanan siber,BM25,D266|D291|D273|D269|D272,1.0,0.2,1.0,1.0
+Q3,keamanan siber,Semantic Search,D202|D274|D269|D267|D306,1.0,0.2,1.0,1.0
+Q4,komputasi awan,BM25,D315|D307|D308|D302|D303,1.0,0.5,1.0,1.0
+Q4,komputasi awan,Semantic Search,D302|D315|D308|D320|D309,1.0,0.5,1.0,1.0
+Q5,pembelajaran mesin,BM25,D38|D100|D99|D116|D84,0.8,0.2,1.0,0.8
+Q5,pembelajaran mesin,Semantic Search,D97|D38|D86|D105|D83,1.0,0.25,1.0,1.0
+Q6,robotika,BM25,D162|D165|D157|D159|D180,0.8,0.26666666666666666,1.0,0.6433333333333333
+Q6,robotika,Semantic Search,D157|D191|D164|D180|D185,1.0,0.3333333333333333,1.0,1.0
+Q7,komputer kuantum,BM25,D225|D100|D120|D321|D325,0.4,1.0,1.0,1.0
+Q7,komputer kuantum,Semantic Search,D214|D201|D233|D205|D192,0.0,0.0,0.0,0.0
+Q8,internet untuk segala,BM25,D242|D238|D252|D114|D14,0.2,1.0,1.0,1.0
+Q8,internet untuk segala,Semantic Search,D242|D247|D237|D254|D232,0.2,1.0,1.0,1.0
+Q9,jaringan saraf tiruan,BM25,D137|D80|D154|D57|D45,0.2,0.3333333333333333,1.0,0.3333333333333333
+Q9,jaringan saraf tiruan,Semantic Search,D138|D57|D145|D104|D131,0.4,0.6666666666666666,1.0,0.5555555555555555
+Q10,regulasi kecerdasan buatan,BM25,D17|D276|D24|D62|D77,0.2,0.25,1.0,0.25
+Q10,regulasi kecerdasan buatan,Semantic Search,D40|D17|D29|D15|D18,0.2,0.25,0.5,0.125
