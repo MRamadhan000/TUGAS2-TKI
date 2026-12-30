@@ -178,6 +178,17 @@ Hasil tersimpan di `evaluation/results/hybrid`. Hybrid Search menggabungkan peri
 streamlit run app.py
 ```
 
+### 1.4 Menjalankan Aplikasi dengan Docker
+
+Bangun image dan jalankan container dari folder utama proyek:
+
+```bash
+docker build -t tki-streamlit .
+docker run --rm -p 8501:8501 tki-streamlit
+```
+
+Buka `http://localhost:8501` di browser. Model Semantic akan diunduh saat pertama kali aplikasi dijalankan, sehingga container membutuhkan akses internet.
+
 ## 2. Metrik Evaluasi
 
 - **Precision@5:** proporsi dokumen relevan di antara lima dokumen teratas.
