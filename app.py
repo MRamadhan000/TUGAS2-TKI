@@ -1,3 +1,4 @@
+import base64
 import html
 import re
 import sys
@@ -7,183 +8,62 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-# Pastikan ROOT proyek dan folder src bisa diimpor dari mana pun app dijalankan
 ROOT = Path(__file__).resolve().parent
-for path in (ROOT, ROOT / ""):
-    if str(path) not in sys.path:
-        sys.path.insert(0, str(path))
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 DATASET = ROOT / "data" / "dataset_preprocessed.csv"
-KLASIK_METRICS_PATH = ROOT / "evaluation" / "results" / "klasik" / "metrics.csv"
-HYBRID_METRICS_PATH = ROOT / "evaluation" / "results" / "hybrid" / "metrics.csv"
+COLORS = {"bm25": "#D97706", "semantic": "#2563EB", "hybrid": "#0D9488"}
+LABELS = {"bm25": "BM25", "semantic": "Semantic", "hybrid": "Hybrid RRF"}
 
-st.set_page_config(
-    page_title="Pencarian Dokumen: BM25, Semantic & Hybrid (RRF)",
-    page_icon="🔎",
-    layout="wide",
-)
+st.set_page_config(page_title="Pencarian Dokumen", page_icon="🔎", layout="wide")
 
-# ============================================================
-# TEMA & GAYA UI (Kontras tinggi, aman di mode terang/gelap)
-# ============================================================
-
-st.markdown(
-    """
+st.markdown("""
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Lora:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
-
-html, body, [class*="css"] {
-    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+.block-container { max-width:1280px; padding-top:2.5rem; }
+.bento { display:grid; grid-template-columns:2fr 1fr 1fr; gap:.85rem; margin-bottom:.85rem; }
+.tile { background:#fff; color:#1C1917; border:1px solid #E7E5E4; border-radius:18px; padding:1rem 1.2rem; min-width:0; }
+.tile.main { grid-row:span 2; background:#134E4A; border-color:#134E4A; display:flex; flex-direction:column; justify-content:center; }
+.tile.main h1 { color:#fff; font-size:1.9rem; padding:0; margin:0 0 .5rem; }
+.tile.main p { color:#CCFBF1; margin:0; }
+.tile:not(.main) { display:flex; align-items:center; gap:.9rem; box-shadow:0 2px 10px rgba(19,78,74,.07); }
+.tile:not(.main) > div { min-width:0; }
+.icon { flex:none; width:48px; height:48px; border-radius:14px; display:flex; align-items:center; justify-content:center; }
+.icon img { width:26px; height:26px; }
+.tile.main .icon { background:rgba(255,255,255,.14); margin-bottom:.9rem; }
+.kpi-value.small { font-size:1rem; line-height:1.35; }
+.kpi-label { font-size:.82rem; color:#57534E; }
+.kpi-value { font-size:1.65rem; font-weight:700; overflow-wrap:anywhere; }
+[data-testid="stMetric"] { background:#fff; border:1px solid #E7E5E4; border-radius:16px; padding:.8rem 1rem; }
+[data-testid="stMetric"] * { color:#1C1917 !important; }
+.head { color:#fff; border-radius:10px; padding:.6rem .9rem; font-weight:700; margin-bottom:.6rem; }
+.badge { display:inline-block; background:#F5F5F4; color:#292524; border-radius:999px; padding:.18rem .55rem; margin:0 .3rem .3rem 0; font-size:.75rem; font-weight:600; }
+.bar { height:8px; background:#E7E5E4; border-radius:99px; overflow:hidden; margin:.3rem 0 .55rem; }
+.bar div { height:100%; }
+mark { background:#FDE68A; color:#1C1917; border-radius:4px; }
+@media (max-width:800px) { .bento { grid-template-columns:1fr 1fr; } .tile.main { grid-column:span 2; grid-row:auto; } }
+.filter-title { display:flex; align-items:center; gap:.7rem; font-weight:700; font-size:1.05rem; }
+.filter-title .icon { width:38px; height:38px; border-radius:11px; }
+.filter-title img { width:20px; height:20px; }
+@media (max-width:1000px) {
+  .block-container { padding-left:1rem; padding-right:1rem; }
+  [data-testid="stHorizontalBlock"] { flex-wrap:wrap !important; }
+  [data-testid="stColumn"], [data-testid="column"] { flex:1 1 calc(50% - 1rem) !important; min-width:calc(50% - 1rem) !important; }
+  [data-testid="stForm"] [data-testid="stColumn"], [data-testid="stForm"] [data-testid="column"] { flex-basis:100% !important; min-width:100% !important; }
+  .tile.main h1 { font-size:1.5rem; }
+  .kpi-value { font-size:1.35rem; }
 }
-
-.hero-box {
-    background: linear-gradient(135deg, #FAF7F2 0%, #F3ECE0 100%);
-    border: 1px solid #E2D8C8;
-    border-radius: 16px;
-    padding: 1.5rem 1.75rem;
-    margin-bottom: 1.25rem;
-    color: #1C1917;
+@media (max-width:640px) {
+  [data-testid="stColumn"], [data-testid="column"] { flex-basis:100% !important; min-width:100% !important; }
+  [data-testid="stFormSubmitButton"] button { width:100%; }
 }
-.hero-title {
-    font-family: 'Lora', Georgia, serif;
-    font-size: 1.95rem;
-    font-weight: 700;
-    color: #1C1917;
-    margin: 0 0 0.35rem 0;
-    line-height: 1.25;
-}
-.hero-sub {
-    color: #57534E;
-    font-size: 0.96rem;
-    margin: 0;
-    line-height: 1.55;
-}
-
-.method-grid {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0.85rem;
-    margin-bottom: 1.15rem;
-}
-@media (max-width: 900px) {
-    .method-grid { grid-template-columns: 1fr; }
-}
-.method-card {
-    background: #FFFFFF;
-    border: 1px solid #E7E5E4;
-    border-top: 4px solid #78716C;
-    border-radius: 12px;
-    padding: 0.9rem 1rem;
-    color: #1C1917;
-}
-.method-card.bm25 { border-top-color: #B45309; }
-.method-card.semantic { border-top-color: #1D4ED8; }
-.method-card.hybrid { border-top-color: #0F766E; }
-.method-card-title {
-    font-weight: 700;
-    font-size: 0.94rem;
-    margin-bottom: 0.25rem;
-    color: #1C1917;
-}
-.method-card-desc {
-    font-size: 0.83rem;
-    color: #57534E;
-    line-height: 1.45;
-    margin: 0;
-}
-
-.insight-box {
-    background: #FAF7F2;
-    border: 1px solid #E2D8C8;
-    border-left: 4px solid #0F766E;
-    border-radius: 12px;
-    padding: 1rem 1.2rem;
-    margin: 0.75rem 0 1rem 0;
-    color: #1C1917;
-    font-size: 0.92rem;
-    line-height: 1.55;
-}
-
-.badge-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-    align-items: center;
-    margin: 0.35rem 0 0.55rem 0;
-}
-.badge {
-    display: inline-block;
-    padding: 0.18rem 0.55rem;
-    border-radius: 999px;
-    font-size: 0.75rem;
-    font-weight: 600;
-    letter-spacing: 0.01em;
-}
-.badge-bm25 { background: #FEF3C7; color: #92400E; border: 1px solid #FCD34D; }
-.badge-semantic { background: #DBEAFE; color: #1E40AF; border: 1px solid #93C5FD; }
-.badge-hybrid { background: #CCFBF1; color: #115E59; border: 1px solid #5EEAD4; }
-.badge-neutral { background: #F5F5F4; color: #44403C; border: 1px solid #D6D3D1; }
-
-.formula-box {
-    background: #F5F5F4;
-    border: 1px solid #E7E5E4;
-    border-radius: 8px;
-    padding: 0.45rem 0.7rem;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    font-size: 0.78rem;
-    color: #292524;
-    margin: 0.45rem 0 0.55rem 0;
-    overflow-x: auto;
-}
-
-.score-bar-track {
-    width: 100%;
-    height: 8px;
-    background: #E7E5E4;
-    border-radius: 999px;
-    overflow: hidden;
-    margin: 0.3rem 0 0.55rem 0;
-}
-.score-bar-fill {
-    height: 100%;
-    border-radius: 999px;
-}
-
-.snippet-text {
-    font-size: 0.89rem;
-    line-height: 1.55;
-    margin: 0.35rem 0 0.5rem 0;
-}
-.snippet-text mark {
-    background: #FDE68A;
-    color: #1C1917;
-    padding: 0.05rem 0.22rem;
-    border-radius: 4px;
-    font-weight: 600;
-}
-
-.col-header {
-    padding: 0.65rem 0.9rem;
-    border-radius: 10px;
-    font-weight: 700;
-    font-size: 0.95rem;
-    margin-bottom: 0.65rem;
-}
-.col-bm25 { background: #FEF3C7; color: #92400E; border: 1px solid #FCD34D; }
-.col-semantic { background: #DBEAFE; color: #1E40AF; border: 1px solid #93C5FD; }
-.col-hybrid { background: #CCFBF1; color: #115E59; border: 1px solid #5EEAD4; }
+@media (max-width:520px) { .bento { grid-template-columns:1fr; } .tile.main { grid-column:auto; } }
 </style>
-""",
-    unsafe_allow_html=True,
-)
+""", unsafe_allow_html=True)
 
 
-# ============================================================
-# MEMUAT SISTEM & DATA (CACHED)
-# ============================================================
-
-@st.cache_resource(show_spinner="Memuat BM25, model Semantic, dan embedding dokumen...")
-def load_base_systems():
+@st.cache_resource(show_spinner="Memuat model dan dokumen...")
+def load_base():
     from src.bm25 import BM25Retrieval
     from src.preprocessing import preprocess_text
     from src.semantic_retrieval import SemanticRetrieval
@@ -198,585 +78,238 @@ def load_base_systems():
 def load_hybrid(_bm25, _semantic, rrf_k):
     from src.hybrid_search import HybridSearch
 
-    return HybridSearch(
-        str(DATASET),
-        bm25_retrieval=_bm25,
-        semantic_retrieval=_semantic,
-        rrf_k=rrf_k,
-    )
+    return HybridSearch(str(DATASET), bm25_retrieval=_bm25,
+                        semantic_retrieval=_semantic, rrf_k=rrf_k)
 
 
-def load_offline_metrics():
-    """Membaca hasil evaluasi offline dari evaluation/results jika tersedia."""
-    frames = []
-    for label, path in (
-        ("Klasik (evaluate.py)", KLASIK_METRICS_PATH),
-        ("Hybrid (evaluate_hybrid.py)", HYBRID_METRICS_PATH),
-    ):
-        if path.exists():
-            try:
-                df = pd.read_csv(path)
-                df.insert(0, "Sumber", label)
-                frames.append(df)
-            except Exception:
-                continue
-    return frames
-
-
-# ============================================================
-# HELPER TEKS & INTERPRETASI
-# ============================================================
-
-def clean_str(value):
+def text_of(value):
     return "" if value is None or pd.isna(value) else str(value)
 
 
-def get_doc_meta(semantic_df, positions, item):
-    """Mengambil title, content, dan url secara aman untuk semua metode."""
+def doc_meta(item):
     doc_id = str(item["doc_id"])
     idx = positions.get(doc_id)
-    if idx is not None:
-        row = semantic_df.iloc[idx]
-        title = clean_str(item.get("title") or row.get("title")) or f"Dokumen {doc_id}"
-        content = clean_str(row.get("content"))
-        url = clean_str(item.get("url") or (row.get("url") if "url" in row.index else ""))
-    else:
-        title = clean_str(item.get("title")) or f"Dokumen {doc_id}"
-        content = clean_str(item.get("content"))
-        url = clean_str(item.get("url"))
+    row = docs.iloc[idx] if idx is not None else {}
+    title = text_of(item.get("title") or row.get("title")) or f"Dokumen {doc_id}"
+    content = text_of(row.get("content") if idx is not None else item.get("content"))
+    url = text_of(item.get("url") or row.get("url"))
     return doc_id, title, content, url
 
 
-def highlight_safe(text, terms):
-    """Menandai kata yang cocok persis tanpa merusak HTML escaping."""
+def highlight(text, terms):
     words = sorted({w for w in terms if len(w) > 1}, key=len, reverse=True)
     if not words:
         return html.escape(text)
-    pattern = re.compile(r"\b(" + "|".join(map(re.escape, words)) + r")\b", re.IGNORECASE)
-    parts = []
-    last = 0
-    for match in pattern.finditer(text):
-        parts.append(html.escape(text[last : match.start()]))
-        parts.append(f"<mark>{html.escape(match.group(0))}</mark>")
-        last = match.end()
-    parts.append(html.escape(text[last:]))
-    return "".join(parts)
+    pattern = r"\b(" + "|".join(map(re.escape, words)) + r")\b"
+    parts = re.split(pattern, text, flags=re.IGNORECASE)
+    return "".join(f"<mark>{html.escape(p)}</mark>" if i % 2 else html.escape(p)
+                   for i, p in enumerate(parts))
 
 
-def count_term_hits(text, terms):
-    lower_text = text.lower()
-    unique_terms = [t.lower() for t in dict.fromkeys(terms) if t.strip()]
-    found = [t for t in unique_terms if re.search(r"\b" + re.escape(t) + r"\b", lower_text)]
-    return len(found), len(unique_terms), found
+def rrf_parts(item, k):
+    b, s = item.get("bm25_rank"), item.get("semantic_rank")
+    source = "Konsensus" if b and s else "Hanya BM25" if b else "Hanya Semantic" if s else "-"
+    formula = " + ".join(f"1/({k}+{r})" for r in (b, s) if r) or "-"
+    return b, s, source, formula
 
 
-def model_text(retriever, content):
-    """Bagian teks yang benar-benar dibaca model Transformer (maksimal 128 token)."""
-    if not content.strip():
-        return "(Konten kosong)"
-    ids = retriever.tokenizer(content, truncation=True, max_length=128)["input_ids"]
-    return retriever.tokenizer.decode(ids, skip_special_tokens=True)
-
-
-def semantic_interpretation(score):
-    """Panduan heuristik kualitatif untuk cosine similarity embedding multibahasa."""
-    if score >= 0.65:
-        return "Sangat dekat secara makna"
-    if score >= 0.45:
-        return "Cukup relevan secara makna"
-    if score >= 0.25:
-        return "Keterkaitan lemah"
-    return "Jauh secara makna"
-
-
-def rrf_details(item, rrf_k):
-    """Menghasilkan rincian perhitungan RRF dan asal kontribusi dokumen."""
-    b_rank = item.get("bm25_rank")
-    s_rank = item.get("semantic_rank")
-    terms, values = [], []
-    if b_rank:
-        terms.append(f"1/({rrf_k}+{b_rank})")
-        values.append(f"{1 / (rrf_k + b_rank):.6f}")
-    if s_rank:
-        terms.append(f"1/({rrf_k}+{s_rank})")
-        values.append(f"{1 / (rrf_k + s_rank):.6f}")
-
-    if b_rank and s_rank:
-        source, badge_cls = "Konsensus (BM25 + Semantic)", "badge-hybrid"
-    elif b_rank:
-        source, badge_cls = "Eksklusif BM25", "badge-bm25"
-    elif s_rank:
-        source, badge_cls = "Eksklusif Semantic", "badge-semantic"
-    else:
-        source, badge_cls = "Sumber tidak tercatat", "badge-neutral"
-
-    score = float(item.get("score", 0.0))
-    formula_str = " + ".join(terms) if terms else "-"
-    calc_str = f"{' + '.join(values)} = {score:.6f}" if values else f"{score:.6f}"
-    return source, badge_cls, formula_str, calc_str
-
-
-def render_score_bar(fraction, color):
-    pct = max(0.0, min(fraction * 100.0, 100.0))
-    st.markdown(
-        f'<div class="score-bar-track"><div class="score-bar-fill" '
-        f'style="width:{pct:.1f}%; background:{color};"></div></div>',
-        unsafe_allow_html=True,
-    )
-
-
-# ============================================================
-# RENDER KARTU HASIL PER METODE
-# ============================================================
-
-def render_bm25_card(rank, item, max_score, raw_terms, bm25_tokens, semantic_df, positions, compact=False):
-    doc_id, title, content, url = get_doc_meta(semantic_df, positions, item)
-    score = float(item.get("score", 0.0))
-    full_text = f"{title} {content}"
-    hit_count, total_terms, found_terms = count_term_hits(full_text, bm25_tokens or raw_terms)
-    preview_len = 220 if compact else 350
-    preview = content[:preview_len] + ("..." if len(content) > preview_len else "")
-    ratio = (score / max_score) if max_score > 0 else 0.0
-
-    with st.container(border=True):
-        st.markdown(f"**{rank}. {html.escape(title)}**")
-        st.markdown(
-            f'<div class="badge-row">'
-            f'<span class="badge badge-neutral">ID: {html.escape(doc_id)}</span>'
-            f'<span class="badge badge-bm25">Skor BM25: {score:.4f}</span>'
-            f'<span class="badge badge-neutral">Cocok: {hit_count}/{total_terms} token</span>'
-            f'</div>',
-            unsafe_allow_html=True,
-        )
-        render_score_bar(ratio, "#D97706")
-        st.markdown(
-            f'<div class="snippet-text">{highlight_safe(preview, bm25_tokens or raw_terms)}</div>',
-            unsafe_allow_html=True,
-        )
-        if not compact:
-            found_label = ", ".join(found_terms) if found_terms else "tidak ada kecocokan persis"
-            st.caption(
-                f"Skala BM25 relatif terhadap dokumen #1 ({ratio * 100:.0f}%). "
-                f"Token cocok: {found_label}."
+def cards(results, method, terms, k, compact):
+    if not results:
+        st.info(f"Tidak ada hasil {LABELS[method]}.")
+        return
+    top = max(float(x.get("score", 0)) for x in results)
+    for rank, item in enumerate(results, 1):
+        doc_id, title, content, url = doc_meta(item)
+        score = float(item.get("score", 0))
+        badges = [f"ID: {doc_id}", f"Skor: {score:.4f}"]
+        ratio = score / top if top > 0 else 0
+        if method == "bm25":
+            full = f"{title} {content}".lower()
+            unique = set(terms)
+            hits = sum(bool(re.search(r"\b" + re.escape(t) + r"\b", full)) for t in unique)
+            badges.append(f"Cocok: {hits}/{len(unique)} token")
+        elif method == "semantic":
+            ratio = score
+            badges.append("Sangat dekat" if score >= .65 else "Cukup relevan" if score >= .45
+                          else "Lemah" if score >= .25 else "Jauh")
+        else:
+            b, s, source, _ = rrf_parts(item, k)
+            badges = [f"ID: {doc_id}", source, f"BM25 #{b or '-'}", f"Semantic #{s or '-'}"]
+        limit = 220 if compact else 350
+        preview = content[:limit] + ("..." if len(content) > limit else "")
+        with st.container(border=True):
+            st.markdown(f"**{rank}. {html.escape(title)}**")
+            st.markdown(
+                "".join(f'<span class="badge">{html.escape(x)}</span>' for x in badges)
+                + f'<div class="bar"><div style="width:{max(0, min(ratio, 1)) * 100:.1f}%;'
+                + f'background:{COLORS[method]}"></div></div><p>{highlight(preview, terms)}</p>',
+                unsafe_allow_html=True,
             )
-        if url.startswith("http"):
-            st.link_button("Buka sumber", url)
+            if method != "bm25":
+                with st.expander("Teks yang dibaca model (maks. 128 token)"):
+                    tok = semantic.tokenizer
+                    ids = tok(content, truncation=True, max_length=128)["input_ids"]
+                    st.write(tok.decode(ids, skip_special_tokens=True) or "(Konten kosong)")
+            if url.startswith("http"):
+                st.link_button("Buka sumber", url)
 
 
-def render_semantic_card(rank, item, raw_terms, semantic_retriever, semantic_df, positions, compact=False):
-    doc_id, title, content, url = get_doc_meta(semantic_df, positions, item)
-    score = float(item.get("score", 0.0))
-    interp = semantic_interpretation(score)
-    preview_len = 220 if compact else 350
-    preview = content[:preview_len] + ("..." if len(content) > preview_len else "")
-
-    with st.container(border=True):
-        st.markdown(f"**{rank}. {html.escape(title)}**")
-        st.markdown(
-            f'<div class="badge-row">'
-            f'<span class="badge badge-neutral">ID: {html.escape(doc_id)}</span>'
-            f'<span class="badge badge-semantic">Cosine: {score:.4f}</span>'
-            f'<span class="badge badge-neutral">{html.escape(interp)}</span>'
-            f'</div>',
-            unsafe_allow_html=True,
-        )
-        render_score_bar(max(score, 0.0), "#2563EB")
-        st.markdown(
-            f'<div class="snippet-text">{highlight_safe(preview, raw_terms)}</div>',
-            unsafe_allow_html=True,
-        )
-        with st.expander("Teks yang dibaca model (maks. 128 token)"):
-            st.write(model_text(semantic_retriever, content))
-        if url.startswith("http"):
-            st.link_button("Buka sumber", url)
+ICONS = {
+    "time": '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    "score": '<path d="m12 3 3 6 6 .8-4.5 4.2 1.2 6-5.7-3-5.7 3 1.2-6L3 9.800l6-.8z"/>',
+    "token": '<path d="M3 3h8l10 10-8 8L3 11zM8 8h.01"/>',
+    "both": '<circle cx="9" cy="12" r="6"/><circle cx="15" cy="12" r="6"/>',
+    "meaning": '<path d="M12 4a6 6 0 0 0-3 11v3h6v-3a6 6 0 0 0-3-11M9 21h6"/>',
+    "check": '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
+    "filter": '<path d="M3 5h18l-7 8v6l-4-2v-4z"/>',
+    "method": '<path d="m12 3 9 5-9 5-9-5zM3 13l9 5 9-5"/>',
+    "top": '<path d="M9 6h12M9 12h12M9 18h12M3 6h1M3 12h1M3 18h1"/>',
+    "rrf": '<path d="M4 7h5c5 0 5 10 11 10M4 17h5c5 0 5-10 11-10M17 4l3 3-3 3M17 14l3 3-3 3"/>',
+    "search": '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4M8 9h6M8 12h4"/>',
+    "docs": '<path d="M8 3h8l4 4v10H8zM16 3v4h4M5 7v14h11M11 11h6M11 14h6"/>',
+    "average": '<path d="M4 20V11M10 20V5M16 20v-6M22 20V8"/><path d="M2 9h21" stroke-dasharray="2 3"/>',
+    "words": '<path d="M4 7V5h16v2M12 5v14M9 19h6"/>',
+    "model": '<rect x="6" y="6" width="12" height="12" rx="3"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/><circle cx="12" cy="12" r="2"/>',
+}
 
 
-def render_hybrid_card(rank, item, max_score, rrf_k, raw_terms, bm25_tokens, semantic_retriever, semantic_df, positions, compact=False):
-    doc_id, title, content, url = get_doc_meta(semantic_df, positions, item)
-    score = float(item.get("score", 0.0))
-    b_rank = item.get("bm25_rank")
-    s_rank = item.get("semantic_rank")
-    source, badge_cls, formula_str, calc_str = rrf_details(item, rrf_k)
-    preview_len = 220 if compact else 350
-    preview = content[:preview_len] + ("..." if len(content) > preview_len else "")
-    ratio = (score / max_score) if max_score > 0 else 0.0
-
-    with st.container(border=True):
-        st.markdown(f"**{rank}. {html.escape(title)}**")
-        st.markdown(
-            f'<div class="badge-row">'
-            f'<span class="badge badge-neutral">ID: {html.escape(doc_id)}</span>'
-            f'<span class="badge {badge_cls}">{html.escape(source)}</span>'
-            f'<span class="badge badge-bm25">BM25: #{b_rank if b_rank else "-"}</span>'
-            f'<span class="badge badge-semantic">Semantic: #{s_rank if s_rank else "-"}</span>'
-            f'</div>',
-            unsafe_allow_html=True,
-        )
-        render_score_bar(ratio, "#0D9488")
-        st.markdown(
-            f'<div class="formula-box">RRF = {html.escape(formula_str)} &rarr; {html.escape(calc_str)}</div>',
-            unsafe_allow_html=True,
-        )
-        st.markdown(
-            f'<div class="snippet-text">{highlight_safe(preview, set(raw_terms) | set(bm25_tokens))}</div>',
-            unsafe_allow_html=True,
-        )
-        with st.expander("Teks yang dibaca model Semantic"):
-            st.write(model_text(semantic_retriever, content))
-        if url.startswith("http"):
-            st.link_button("Buka sumber", url)
+def uri(name, color):
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" '
+           f'stroke="{color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{ICONS[name]}</svg>')
+    return "data:image/svg+xml;base64," + base64.b64encode(svg.encode()).decode()
 
 
-# ============================================================
-# PANEL ANALISIS & TABEL PERBANDINGAN
-# ============================================================
-
-def render_comparison_summary(bm25_res, sem_res, hyb_res, top_k, rrf_k, bm25_tokens):
-    bm25_ids = {str(x["doc_id"]) for x in bm25_res[:top_k]}
-    sem_ids = {str(x["doc_id"]) for x in sem_res[:top_k]}
-    overlap = bm25_ids & sem_ids
-    only_bm25 = bm25_ids - sem_ids
-    only_sem = sem_ids - bm25_ids
-    consensus_in_hyb = sum(
-        1 for x in hyb_res[:top_k] if x.get("bm25_rank") and x.get("semantic_rank")
-    )
-
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric(f"Irisan BM25 ∩ Semantic (Top-{top_k})", f"{len(overlap)} dok")
-    c2.metric("Eksklusif BM25", f"{len(only_bm25)} dok")
-    c3.metric("Eksklusif Semantic", f"{len(only_sem)} dok")
-    c4.metric(f"Konsensus di Top-{top_k} Hybrid", f"{consensus_in_hyb}/{len(hyb_res[:top_k])}")
-
-    # Narasi interpretasi dinamis
-    messages = []
-    if not bm25_tokens:
-        messages.append(
-            "**Catatan BM25:** Semua kata pada query terhapus oleh *preprocessing* "
-            "(mis. stopword/simbol), sehingga BM25 tidak punya token untuk dicocokkan "
-            "dan peringkat bergantung pada Semantic Search."
-        )
-    elif len(overlap) == 0:
-        messages.append(
-            f"**Hasil sangat berbeda:** Tidak ada dokumen yang sama di Top-{top_k} BM25 dan Semantic. "
-            "Ini biasanya terjadi saat dokumen relevan memakai sinonim/parafrase (unggulan Semantic) "
-            "atau query sangat spesifik pada istilah teknis (unggulan BM25)."
-        )
-    elif len(overlap) >= max(1, top_k // 2 + 1):
-        messages.append(
-            f"**Kesepakatan tinggi:** {len(overlap)} dari {top_k} dokumen muncul di BM25 maupun Semantic. "
-            "Artinya dokumen relevan memiliki kecocokan kata sekaligus kedekatan makna yang kuat."
-        )
-    else:
-        messages.append(
-            f"**Saling melengkapi:** BM25 dan Semantic sepakat pada {len(overlap)} dokumen, "
-            f"sementara masing-masing menemukan {len(only_bm25)} dan {len(only_sem)} dokumen berbeda "
-            "yang kemudian digabung oleh RRF."
-        )
-
-    if hyb_res:
-        top1 = hyb_res[0]
-        b_r, s_r = top1.get("bm25_rank"), top1.get("semantic_rank")
-        title_1 = html.escape(clean_str(top1.get("title")))
-        if b_r and s_r:
-            messages.append(
-                f"**Juara Hybrid (#1):** *{title_1}* unggul (skor RRF `{float(top1['score']):.6f}`) "
-                f"karena didukung kedua metode sekaligus (BM25 #{b_r}, Semantic #{s_r})."
-            )
-        elif b_r:
-            messages.append(
-                f"**Juara Hybrid (#1):** *{title_1}* unggul (skor RRF `{float(top1['score']):.6f}`) "
-                f"terutama dari peringkat BM25 (#{b_r}) meski tidak masuk kandidat teratas Semantic."
-            )
-        elif s_r:
-            messages.append(
-                f"**Juara Hybrid (#1):** *{title_1}* unggul (skor RRF `{float(top1['score']):.6f}`) "
-                f"terutama dari peringkat Semantic (#{s_r}) meski tidak masuk kandidat teratas BM25."
-            )
-
-    max_rrf_possible = 2.0 / (rrf_k + 1)
-    messages.append(
-        f"**Batas atas teoritis RRF (k={rrf_k}):** `{max_rrf_possible:.6f}` "
-        "(tercapai jika satu dokumen meraih peringkat #1 di BM25 sekaligus #1 di Semantic)."
-    )
-
-    st.markdown(
-        '<div class="insight-box">' + "<br>".join(messages) + "</div>",
-        unsafe_allow_html=True,
-    )
+def icon(name, color, background=""):
+    style = f' style="background:{background}"' if background else ""
+    return f'<div class="icon"{style}><img alt="" src="{uri(name, color)}"></div>'
 
 
-def render_rank_table(bm25_res, sem_res, hyb_res, top_k, rrf_k, semantic_df, positions):
-    rows = []
-    for rank, item in enumerate(hyb_res[:top_k], start=1):
-        doc_id, title, _, _ = get_doc_meta(semantic_df, positions, item)
-        source, _, formula_str, _ = rrf_details(item, rrf_k)
-        rows.append(
-            {
-                "Rank Hybrid": rank,
-                "Doc ID": doc_id,
-                "Judul Dokumen": title,
-                "Asal Temuan": source,
-                "Rank BM25": item.get("bm25_rank") if item.get("bm25_rank") else "-",
-                "Rank Semantic": item.get("semantic_rank") if item.get("semantic_rank") else "-",
-                "Rumus RRF": formula_str,
-                "Skor RRF": round(float(item.get("score", 0.0)), 6),
-            }
-        )
-    if rows:
-        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+def tile(label, value, name, color, background, size=""):
+    return (f'<div class="tile">{icon(name, color, background)}<div>'
+            f'<div class="kpi-label">{label}</div>'
+            f'<div class="kpi-value {size}">{html.escape(str(value))}</div></div></div>')
 
-    with st.expander("Lihat tabel perbandingan peringkat Top-K berdampingan"):
-        side_rows = []
-        for i in range(top_k):
-            def fmt(res):
-                if i >= len(res):
-                    return "-"
-                d_id, d_title, _, _ = get_doc_meta(semantic_df, positions, res[i])
-                short = d_title[:48] + ("..." if len(d_title) > 48 else "")
-                return f"[{d_id}] {short}"
-
-            side_rows.append(
-                {
-                    "Rank": i + 1,
-                    "BM25 (Klasik)": fmt(bm25_res),
-                    "Semantic (Transformer)": fmt(sem_res),
-                    "Hybrid (RRF)": fmt(hyb_res),
-                }
-            )
-        st.dataframe(pd.DataFrame(side_rows), use_container_width=True, hide_index=True)
-
-
-# ============================================================
-# ANTARMUKA UTAMA
-# ============================================================
-
-st.markdown(
-    """
-<div class="hero-box">
-  <div class="hero-title">Eksplorasi Pencarian Dokumen: Klasik, Semantik &amp; Hybrid</div>
-  <p class="hero-sub">
-    Bandingkan cara kerja pencocokan kata persis (<b>BM25</b>), pemahaman makna berbasis embedding
-    (<b>Semantic Search</b>), dan penggabungan peringkat (<b>Hybrid RRF</b>) secara langsung pada
-    satu query — lengkap dengan rincian skor dan interpretasi hasil.
-  </p>
-</div>
-""",
-    unsafe_allow_html=True,
-)
 
 try:
-    bm25_ret, semantic_ret, preprocess_text, doc_positions = load_base_systems()
+    bm25, semantic, preprocess_text, positions = load_base()
 except Exception as error:
     st.error(f"Gagal memuat sistem retrieval: {error}")
     st.stop()
 
-# Sidebar Kontrol
-with st.sidebar:
-    st.header("Pengaturan Pencarian")
-    mode = st.radio(
-        "Pendekatan / Mode Tampilan",
-        [
-            "Bandingkan 3 Metode",
-            "Hybrid Search (RRF)",
-            "Semantic Search (Transformer)",
-            "BM25 (Klasik)",
-        ],
-        index=0,
-    )
-    top_k = st.slider("Jumlah hasil (Top-K)", min_value=5, max_value=20, value=5)
-    rrf_k = st.slider(
-        "Konstanta RRF (k)",
-        min_value=10,
-        max_value=100,
-        value=60,
-        step=5,
-        help="Semakin kecil k, semakin dominan dokumen di peringkat paling atas. Nilai standar: 60.",
-    )
-
-    st.divider()
-    st.markdown("**Info Sistem**")
-    st.caption(f"Total dokumen: **{len(semantic_ret.df)}**")
-    st.caption(f"Model Semantic: **{semantic_ret.model_name.split('/')[-1]}**")
-    st.caption(f"Dataset: `{DATASET.name}`")
-
-    st.divider()
-    st.markdown("**Catatan Skala Skor**")
-    st.caption(
-        "Skor mentah BM25, Cosine Similarity (-1 s.d. 1), dan RRF memiliki rentang berbeda "
-        "sehingga **tidak boleh dibandingkan langsung sebagai angka yang setara**. "
-        "Gunakan **urutan peringkat** untuk membandingkan ketiga metode."
-    )
-
-# Kartu penjelasan singkat 3 metode
+# ---------- KPI BENTO ----------
+docs = semantic.df
+words = docs["content"].fillna("").astype(str).str.split().str.len()
 st.markdown(
-    """
-<div class="method-grid">
-  <div class="method-card bm25">
-    <div class="method-card-title">1. Klasik — Okapi BM25</div>
-    <p class="method-card-desc">Menghitung kecocokan token persis berdasarkan frekuensi kata (TF), kelangkaan kata (IDF), dan panjang dokumen. Cepat dan akurat untuk istilah teknis spesifik.</p>
-  </div>
-  <div class="method-card semantic">
-    <div class="method-card-title">2. Semantik — Transformer</div>
-    <p class="method-card-desc">Mengubah query dan dokumen menjadi vektor embedding lalu mengukur <i>cosine similarity</i>. Mampu menangkap sinonim dan konteks meski kata tidak sama persis.</p>
-  </div>
-  <div class="method-card hybrid">
-    <div class="method-card-title">3. Pengayaan — Hybrid (RRF)</div>
-    <p class="method-card-desc">Menggabungkan peringkat BM25 dan Semantic lewat rumus <code>&Sigma; 1 / (k + rank)</code>. Dokumen yang kuat di kedua metode naik ke puncak tanpa terganggu perbedaan skala skor.</p>
-  </div>
-</div>
-""",
-    unsafe_allow_html=True,
-)
+    '<div class="bento"><div class="tile main">' + icon("search", "#FFFFFF")
+    + '<h1>Pencarian Dokumen</h1>'
+    '<p>Bandingkan BM25, Semantic Search, dan Hybrid RRF dari satu query.</p></div>'
+    + tile("Total dokumen", f"{len(docs):,}", "docs", "#0F766E", "#CCFBF1")
+    + tile("Rata-rata kata per dokumen", f"{words.mean():,.0f}", "average", "#B45309", "#FEF3C7")
+    + tile("Total kata", f"{int(words.sum()):,}", "words", "#1D4ED8", "#DBEAFE")
+    + tile("Model semantic", semantic.model_name.split("/")[-1], "model", "#7E22CE", "#F3E8FF", "small")
+    + "</div>", unsafe_allow_html=True)
 
-# Form Pencarian
-with st.form("search_form"):
-    col_q, col_btn = st.columns([5, 1])
-    with col_q:
-        query = st.text_input(
-            "Query pencarian",
-            placeholder="Contoh: sejarah kecerdasan buatan / cara kerja jaringan saraf tiruan",
-            label_visibility="collapsed",
-        )
-    with col_btn:
-        submitted = st.form_submit_button("Cari", type="primary", use_container_width=True)
+# ---------- FILTER ----------
+with st.container(border=True):
+    st.markdown(f"""<style>
+    [data-testid="stForm"] [data-testid="stTextInput"] input {{ padding-left:2.6rem;
+        background:url("{uri('search', '#0F766E')}") no-repeat .8rem center / 18px; }}
+    [data-testid="stFormSubmitButton"] button::before {{ content:""; width:18px; height:18px;
+        margin-right:.45rem; background:url("{uri('search', '#FFFFFF')}") center / contain no-repeat; }}
+    </style>""", unsafe_allow_html=True)
+    st.markdown(f'<div class="filter-title">{icon("filter", "#0F766E", "#CCFBF1")}<span>Filter pencarian</span></div>',
+                unsafe_allow_html=True)
+    f1, f2, f3 = st.columns([2, 1, 1])
+    mode = f1.selectbox(f"![]({uri('method', '#0F766E')}) Metode", ["Bandingkan 3 Metode", "Hybrid Search (RRF)",
+                                   "Semantic Search", "BM25"])
+    top_k = f2.number_input(f"![]({uri('top', '#B45309')}) Jumlah hasil (Top-K)", min_value=5, max_value=20, value=5, step=1)
+    rrf_k = f3.number_input(f"![]({uri('rrf', '#7E22CE')}) Konstanta RRF (k)", min_value=10, max_value=100, value=60, step=1)
+    with st.form("search", border=False):
+        c1, c2 = st.columns([5, 1])
+        typed = c1.text_input("Query", placeholder="Contoh: sejarah kecerdasan buatan",
+                              label_visibility="collapsed")
+        submitted = c2.form_submit_button("Cari", type="primary", use_container_width=True)
 
 if submitted:
-    if not query.strip():
-        st.warning("Ketik query terlebih dahulu.")
-        st.stop()
+    st.session_state["query"] = typed.strip()
+query = st.session_state.get("query", "")
 
-    raw_terms = [w for w in re.findall(r"\w+", query.lower()) if len(w) > 2]
-    processed_str = str(preprocess_text(query) or "")
-    bm25_tokens = processed_str.split()
-
+# ---------- HASIL ----------
+if query:
+    tokens = str(preprocess_text(query) or "").split()
+    terms = [w for w in re.findall(r"\w+", query.lower()) if len(w) > 2]
+    res = {"bm25": [], "semantic": [], "hybrid": []}
     start = time.time()
-    bm25_res, sem_res, hyb_res = [], [], []
-    with st.spinner("Menjalankan pencarian..."):
-        if mode == "BM25 (Klasik)":
-            bm25_res = bm25_ret.search(bm25_tokens, top_k=top_k) if bm25_tokens else []
-            elapsed_label = f"BM25 selesai dalam {time.time() - start:.3f} detik"
-        elif mode == "Semantic Search (Transformer)":
-            sem_res = semantic_ret.search(query, top_k=top_k)
-            elapsed_label = f"Semantic Search selesai dalam {time.time() - start:.3f} detik"
+    with st.spinner("Mencari..."):
+        if mode == "BM25":
+            res["bm25"] = bm25.search(tokens, top_k=top_k) if tokens else []
+        elif mode == "Semantic Search":
+            res["semantic"] = semantic.search(query, top_k=top_k)
         else:
-            hybrid_engine = load_hybrid(bm25_ret, semantic_ret, rrf_k)
-            out = hybrid_engine.search(query, top_k=top_k)
-            bm25_res = out.get("bm25", [])[:top_k]
-            sem_res = out.get("semantic", [])[:top_k]
-            hyb_res = out.get("hybrid", [])[:top_k]
-            elapsed_label = f"Total eksekusi (BM25 + Semantic + RRF) dalam {time.time() - start:.3f} detik"
+            out = load_hybrid(bm25, semantic, rrf_k).search(query, top_k=top_k)
+            res = {m: out.get(m, [])[:top_k] for m in res}
+    elapsed = time.time() - start
+    shown = res["hybrid"] or res["semantic"] or res["bm25"]
 
-    # Info Query & Tokenisasi
-    st.caption(elapsed_label)
-    with st.container(border=True):
-        q1, q2 = st.columns(2)
-        with q1:
-            st.markdown("**Input ke Semantic Search (teks asli):**")
-            st.code(query, language=None)
-        with q2:
-            st.markdown("**Token ke BM25 (setelah preprocessing):**")
-            st.code(" | ".join(bm25_tokens) if bm25_tokens else "(kosong)", language=None)
+    st.subheader(f"Hasil pencarian: {query}")
 
-    max_bm25 = max((float(x.get("score", 0.0)) for x in bm25_res), default=0.0)
-    max_hyb = max((float(x.get("score", 0.0)) for x in hyb_res), default=0.0)
+    def label(name, color, text):
+        return f"![]({uri(name, color)}) {text}"
 
-    # Tampilan per Mode
-    if mode == "Bandingkan 3 Metode":
-        st.subheader("Ringkasan & Interpretasi Perbandingan")
-        render_comparison_summary(bm25_res, sem_res, hyb_res, top_k, rrf_k, bm25_tokens)
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric(label("time", "#0F766E", "Waktu"), f"{elapsed:.3f} dtk")
+    k2.metric(label("docs", "#1D4ED8", "Dokumen ditampilkan"), len(shown))
+    k3.metric(label("score", "#B45309", "Skor teratas"), f"{float(shown[0].get('score', 0)):.4f}" if shown else "-")
+    k4.metric(label("token", "#7E22CE", "Token BM25"), len(tokens))
+    st.caption("Kata kunci yang dicari BM25 (setelah preprocessing): " + (", ".join(tokens) or "(kosong)"))
+    marks = {"bm25": tokens or terms, "semantic": terms, "hybrid": set(terms) | set(tokens)}
 
-        tab_cards, tab_table = st.tabs(["Perbandingan Berdampingan", "Tabel Analisis RRF & Rank"])
-        with tab_cards:
-            c_bm25, c_sem, c_hyb = st.columns(3)
-            with c_bm25:
-                st.markdown('<div class="col-header col-bm25">BM25 (Klasik)</div>', unsafe_allow_html=True)
-                if not bm25_res:
-                    st.info("Tidak ada hasil BM25 untuk token query ini.")
-                for rank, item in enumerate(bm25_res, start=1):
-                    render_bm25_card(
-                        rank, item, max_bm25, raw_terms, bm25_tokens,
-                        semantic_ret.df, doc_positions, compact=True,
-                    )
+    if mode in ("BM25", "Semantic Search"):
+        method = "bm25" if mode == "BM25" else "semantic"
+        cards(res[method], method, marks[method], rrf_k, False)
+    else:
+        ids_b = {str(x["doc_id"]) for x in res["bm25"]}
+        ids_s = {str(x["doc_id"]) for x in res["semantic"]}
+        both = sum(bool(x.get("bm25_rank") and x.get("semantic_rank")) for x in res["hybrid"])
+        n = len(res["hybrid"])
+        info = [
+            ("Sama-sama ditemukan", len(ids_b & ids_s),
+             f"Dokumen yang muncul di Top-{top_k} BM25 sekaligus Top-{top_k} Semantic."),
+            ("Hanya di BM25", len(ids_b - ids_s),
+             f"Masuk Top-{top_k} BM25 (cocok kata) tetapi tidak masuk Top-{top_k} Semantic."),
+            ("Hanya di Semantic", len(ids_s - ids_b),
+             f"Masuk Top-{top_k} Semantic (mirip makna) tetapi tidak masuk Top-{top_k} BM25."),
+            ("Hybrid didukung keduanya", f"{both}/{n}",
+             f"{both} dari {n} hasil Hybrid punya peringkat dari BM25 dan Semantic. "
+             f"Peringkatnya bisa berada di luar Top-{top_k}."),
+        ]
+        styles = [("both", "#0F766E"), ("words", "#B45309"), ("meaning", "#1D4ED8"), ("check", "#15803D")]
+        for col, (title, value, desc), (name, color) in zip(st.columns(4), info, styles):
+            col.metric(label(name, color, title), value)
+            col.caption(desc)
+        note = ("BM25 dan Semantic tidak punya dokumen yang sama."
+                if not ids_b & ids_s else
+                "Kedua metode banyak sepakat." if len(ids_b & ids_s) > top_k // 2 else
+                "Kedua metode saling melengkapi.")
+        st.info(f"{note} Skor RRF maksimum (k={rrf_k}): {2 / (rrf_k + 1):.6f}")
 
-            with c_sem:
-                st.markdown('<div class="col-header col-semantic">Semantic (Transformer)</div>', unsafe_allow_html=True)
-                if not sem_res:
-                    st.info("Tidak ada hasil Semantic.")
-                for rank, item in enumerate(sem_res, start=1):
-                    render_semantic_card(
-                        rank, item, raw_terms, semantic_ret,
-                        semantic_ret.df, doc_positions, compact=True,
-                    )
-
-            with c_hyb:
-                st.markdown(f'<div class="col-header col-hybrid">Hybrid RRF (k={rrf_k})</div>', unsafe_allow_html=True)
-                if not hyb_res:
-                    st.info("Tidak ada hasil Hybrid.")
-                for rank, item in enumerate(hyb_res, start=1):
-                    render_hybrid_card(
-                        rank, item, max_hyb, rrf_k, raw_terms, bm25_tokens,
-                        semantic_ret, semantic_ret.df, doc_positions, compact=True,
-                    )
-
-        with tab_table:
-            st.markdown(f"**Rincian Perhitungan RRF Top-{top_k}**")
-            render_rank_table(bm25_res, sem_res, hyb_res, top_k, rrf_k, semantic_ret.df, doc_positions)
-
-    elif mode == "Hybrid Search (RRF)":
-        st.subheader(f"Top-{len(hyb_res)} Hybrid Search (RRF, k={rrf_k})")
-        render_comparison_summary(bm25_res, sem_res, hyb_res, top_k, rrf_k, bm25_tokens)
-        st.caption(
-            "Skor RRF dihitung dari posisi peringkat dokumen di BM25 dan Semantic: "
-            f"`RRF(d) = Σ 1 / ({rrf_k} + rank_i(d))`. Semakin tinggi skor, semakin kuat konsensusnya."
-        )
-        for rank, item in enumerate(hyb_res, start=1):
-            render_hybrid_card(
-                rank, item, max_hyb, rrf_k, raw_terms, bm25_tokens,
-                semantic_ret, semantic_ret.df, doc_positions, compact=False,
-            )
-
-    elif mode == "Semantic Search (Transformer)":
-        st.subheader(f"Top-{len(sem_res)} Semantic Search")
-        st.caption(
-            "Peringkat ditentukan oleh kedekatan vektor embedding (cosine similarity), "
-            "bukan oleh jumlah kata yang disorot. Bar menampilkan nilai similarity pada skala 0–1."
-        )
-        for rank, item in enumerate(sem_res, start=1):
-            render_semantic_card(
-                rank, item, raw_terms, semantic_ret,
-                semantic_ret.df, doc_positions, compact=False,
-            )
-
-    else:  # BM25 (Klasik)
-        st.subheader(f"Top-{len(bm25_res)} BM25 (Klasik)")
-        st.caption(
-            "Peringkat ditentukan oleh kecocokan token hasil preprocessing (TF, IDF, dan normalisasi panjang dokumen). "
-            "Bar menampilkan kekuatan relatif terhadap dokumen peringkat #1, bukan persentase."
-        )
-        if not bm25_tokens:
-            st.warning("Tidak ada token tersisa setelah preprocessing query.")
-        for rank, item in enumerate(bm25_res, start=1):
-            render_bm25_card(
-                rank, item, max_bm25, raw_terms, bm25_tokens,
-                semantic_ret.df, doc_positions, compact=False,
-            )
-
-    st.caption(
-        "Sorotan kuning hanya menandai kecocokan kata persis di cuplikan teks. "
-        "Pada Semantic Search, dokumen tanpa sorotan tetap bisa berperingkat tinggi karena kemiripan makna."
-    )
-
-# ============================================================
-# RINGKASAN EVALUASI OFFLINE (OTOMATIS JIKA FILE CSV ADA)
-# ============================================================
-
-offline_frames = load_offline_metrics()
-if offline_frames:
-    st.divider()
-    with st.expander("Ringkasan Metrik Evaluasi Offline (dari evaluation/results/)"):
-        for df in offline_frames:
-            st.dataframe(df, use_container_width=True, hide_index=True)
-        st.caption(
-            "Data di atas dibaca langsung dari output skrip evaluasi (`metrics.csv`), "
-            "bukan dihitung ulang dari query tunggal di atas."
-        )
+        if mode == "Hybrid Search (RRF)":
+            cards(res["hybrid"], "hybrid", marks["hybrid"], rrf_k, False)
+        else:
+            tab1, tab2 = st.tabs(["Berdampingan", "Tabel RRF & Rank"])
+            with tab1:
+                for col, method in zip(st.columns(3), res):
+                    with col:
+                        st.markdown(f'<div class="head" style="background:{COLORS[method]}">'
+                                    f'{LABELS[method]}</div>', unsafe_allow_html=True)
+                        cards(res[method], method, marks[method], rrf_k, True)
+            with tab2:
+                rows = []
+                for rank, item in enumerate(res["hybrid"], 1):
+                    doc_id, title, _, _ = doc_meta(item)
+                    br, sr, source, formula = rrf_parts(item, rrf_k)
+                    rows.append({"Rank": rank, "Doc ID": doc_id, "Judul": title,
+                                 "Asal": source, "Rank BM25": str(br or "-"),
+                                 "Rank Semantic": str(sr or "-"), "Rumus": formula,
+                                 "Skor RRF": round(float(item.get("score", 0)), 6)})
+                st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
