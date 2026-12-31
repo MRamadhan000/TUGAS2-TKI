@@ -1,4 +1,3 @@
-
 import time
 from pathlib import Path
 
@@ -25,6 +24,12 @@ from transformers.utils import logging as hf_logging
 DEFAULT_MODEL = (
     "sentence-transformers/"
     "paraphrase-multilingual-MiniLM-L12-v2"
+)
+
+DEFAULT_CACHE = (
+    Path(__file__).resolve().parents[1]
+    / "data"
+    / "semantic_embeddings.npy"
 )
 
 PREVIEW_ROWS = 3       # Jumlah dokumen yang ditampilkan
@@ -105,7 +110,9 @@ class SemanticRetrieval:
         self,
         csv_path,
         model_name=DEFAULT_MODEL,
-        batch_size=16
+        batch_size=16,
+        cache_path=DEFAULT_CACHE,
+        rebuild=False
     ):
 
         if batch_size < 1:
@@ -134,6 +141,8 @@ class SemanticRetrieval:
 
         self.model_name = model_name
         self.batch_size = batch_size
+        self.cache_path = Path(cache_path)
+        self.rebuild = rebuild
 
         # Memilih GPU jika tersedia
         self.device = torch.device(
@@ -170,6 +179,7 @@ class SemanticRetrieval:
         info.add_row("Model", model_name)
         info.add_row("Device", str(self.device))
         info.add_row("Batch size", str(batch_size))
+        info.add_row("Cache embedding", escape(str(self.cache_path)))
         info.add_row(
             "Waktu muat model",
             f"{load_time:.2f} detik"
@@ -177,7 +187,7 @@ class SemanticRetrieval:
 
         console.print(info)
 
-        # Membuat embedding semua dokumen
+        # Memuat atau membuat embedding semua dokumen
         self._embed_documents()
 
     # --------------------------------------------------------
@@ -280,7 +290,7 @@ class SemanticRetrieval:
         )
 
     # ========================================================
-    # TAHAP 1: EMBEDDING DOKUMEN
+    # TAHAP 1: EMBEDDING DOKUMEN (DENGAN CACHE .npy)
     # ========================================================
 
     def _embed_documents(self):
@@ -289,6 +299,25 @@ class SemanticRetrieval:
             1,
             "Ubah dokumen menjadi embedding (vektor)"
         )
+
+        # Cek apakah cache lokal sudah ada dan tidak dipaksa rebuild
+        if self.cache_path.exists() and not self.rebuild:
+            cached = np.load(self.cache_path)
+
+            if cached.shape[0] == len(self.df):
+                self.document_embeddings = cached
+                rows, dims = cached.shape
+                console.print(
+                    f"[green]✔ Embedding dimuat dari cache: "
+                    f"{escape(str(self.cache_path))} "
+                    f"({rows} dokumen × {dims} dimensi)[/green]"
+                )
+                return
+
+            console.print(
+                "[yellow]! Jumlah dokumen di cache berbeda dengan dataset. "
+                "Membuat ulang embedding...[/yellow]"
+            )
 
         documents = (
             self.df["content"]
@@ -305,6 +334,10 @@ class SemanticRetrieval:
         )
 
         elapsed = time.time() - t0
+
+        # Simpan ke file lokal .npy
+        self.cache_path.parent.mkdir(parents=True, exist_ok=True)
+        np.save(self.cache_path, self.document_embeddings)
 
         # Tampilkan hanya beberapa embedding
         table = make_table(
@@ -340,7 +373,8 @@ class SemanticRetrieval:
         console.print(
             f"[green]✔ Matriks embedding: "
             f"{rows} dokumen × {dims} dimensi "
-            f"({elapsed:.2f} detik)[/green]"
+            f"({elapsed:.2f} detik) • disimpan ke "
+            f"{escape(str(self.cache_path))}[/green]"
         )
 
     # ========================================================
@@ -360,7 +394,7 @@ class SemanticRetrieval:
             )
 
         top_k = min(
-            max(top_k, 5),
+            top_k,
             len(self.df)
         )
 
@@ -429,12 +463,10 @@ class SemanticRetrieval:
             "cos(q, d) = (q · d) / (‖q‖ × ‖d‖)"
         )
 
-        # Perkalian dot product
         dots = (
             self.document_embeddings @ query_vec
         )
 
-        # Menghitung norm
         doc_norms = np.linalg.norm(
             self.document_embeddings,
             axis=1
@@ -444,14 +476,12 @@ class SemanticRetrieval:
             query_vec
         )
 
-        # Menghitung cosine similarity
         scores = dots / np.clip(
             doc_norms * query_norm,
             1e-9,
             None
         )
 
-        # Tampilkan contoh perhitungan 3 dokumen
         table = make_table(
             "Perhitungan Cosine Similarity",
             ("Doc ID", "left"),

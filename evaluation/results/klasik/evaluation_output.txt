@@ -1,4 +1,4 @@
-──────────────────────────────────────────────────────────────────────────────────────────────────── 3. PERBANDINGAN DENGAN METODE KLASIK ────────────────────────────────────────────────────────────────────────────────────────────────────
+─────────────────────────────────── 3. PERBANDINGAN DENGAN METODE KLASIK ───────────────────────────────────
 
 Query Q2: kecerdasan buatan generatif
                              Urutan Top-5 (✓ = relevan)                              
@@ -66,8 +66,9 @@ Relevan ditemukan Semantic Search: 0 dari 2
   - hanya di Semantic Search: D205, memuat 1/2 kata query
   - hanya di Semantic Search: D192, memuat 2/2 kata query
 
-Kemungkinan penyebab: BM25 bergantung pada kecocokan kata, sedangkan Semantic Search membandingkan makna lewat embedding. Cek isi dokumen di atas untuk memastikan penyebab pada tiap query.
-──────────────────────────────────────────────────────────────────────────────────────────────────────── 4. EVALUASI HASIL PENCARIAN ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+Kemungkinan penyebab: BM25 bergantung pada kecocokan kata, sedangkan Semantic Search membandingkan makna 
+lewat embedding. Cek isi dokumen di atas untuk memastikan penyebab pada tiap query.
+─────────────────────────────────────── 4. EVALUASI HASIL PENCARIAN ────────────────────────────────────────
               BM25 vs Semantic Search (10 query)              
 ┏━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━┓
 ┃ Metode          ┃ Precision@5 ┃ Recall@5 ┃  MRR   ┃ MAP@5  ┃
